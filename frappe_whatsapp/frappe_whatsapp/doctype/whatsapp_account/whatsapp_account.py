@@ -10,7 +10,6 @@ from frappe.model.document import Document
 
 from frappe_whatsapp.utils.meta import get_paginated_data, request_meta_json
 
-
 REQUIRED_WHATSAPP_SCOPES = {
     "whatsapp_business_management",
     "whatsapp_business_messaging",
@@ -169,6 +168,14 @@ def validate_account_connection(account: WhatsAppAccount) -> dict[str, Any]:
         )
     assert isinstance(debug_data, dict)
 
+    if str(debug_data.get("app_id") or "") != app_id:
+        frappe.throw(
+            _(
+                "WhatsApp Account {0}: the access token does not belong to "
+                "the configured Meta App ID."
+            ).format(account_name)
+        )
+
     token_type = str(debug_data.get("type") or "UNKNOWN").upper()
     scopes = {
         str(scope) for scope in (debug_data.get("scopes") or []) if scope
@@ -203,6 +210,27 @@ def validate_account_connection(account: WhatsAppAccount) -> dict[str, Any]:
             _("This system-user token expires at {0}.").format(expires_at)
         )
     return result
+
+
+def _get_webhook_subscription_status(account: WhatsAppAccount) -> bool | None:
+    """Check this app's WABA subscription without changing Meta settings."""
+    app_id = str(account.app_id or "")
+    if not app_id:
+        return None
+
+    url = str(account.url).rstrip("/")
+    version = str(account.version).strip("/")
+    subscriptions = get_paginated_data(
+        f"{url}/{version}/{account.business_id}/subscribed_apps",
+        account_name=str(account.name),
+        operation=_("WABA webhook subscription check"),
+        headers=_bearer_headers(str(account.get_password("token"))),
+    )
+    for subscription in subscriptions:
+        app = subscription.get("whatsapp_business_api_data", subscription)
+        if isinstance(app, dict) and str(app.get("id") or "") == app_id:
+            return True
+    return False
 
 
 def validate_campaign_tracking_connection(
@@ -299,7 +327,70 @@ def validate_meta_connection(whatsapp_account: str) -> dict[str, Any]:
         frappe.get_doc("WhatsApp Account", whatsapp_account),
     )
     account.check_permission("read")
-    return validate_account_connection(account)
+    result = validate_account_connection(account)
+    subscribed = _get_webhook_subscription_status(account)
+    result["webhook_app_subscribed"] = subscribed
+    if subscribed is False:
+        result["production_ready"] = False
+        result["warnings"].append(
+            _(
+                "Meta app {0} is not subscribed to WABA {1}. Incoming "
+                "messages cannot reach this app through this WABA. "
+                "Use Subscribe to Webhooks to add the subscription."
+            ).format(account.app_id, account.business_id)
+        )
+    return result
+
+
+@frappe.whitelist(methods=["POST"])
+def subscribe_to_webhooks(whatsapp_account: str) -> dict[str, Any]:
+    """Subscribe the configured app only when missing, then verify with Meta."""
+    frappe.only_for("System Manager")
+    account = cast(
+        WhatsAppAccount,
+        frappe.get_doc("WhatsApp Account", whatsapp_account),
+    )
+    account.check_permission("write")
+    if account.status != "Active":
+        frappe.throw(_("Activate the WhatsApp Account before subscribing to webhooks."))
+    if not account.app_id or not account.get_password("app_secret"):
+        frappe.throw(
+            _(
+                "App ID and App Secret are required to verify which Meta app "
+                "will be subscribed."
+            )
+        )
+
+    # Meta subscribes the app that owns the token, so validate its app ID and
+    # WABA/phone access before making any change.
+    result = validate_account_connection(account)
+    already_subscribed = _get_webhook_subscription_status(account)
+    if not already_subscribed:
+        url = str(account.url).rstrip("/")
+        version = str(account.version).strip("/")
+        response = request_meta_json(
+            "POST",
+            f"{url}/{version}/{account.business_id}/subscribed_apps",
+            account_name=str(account.name),
+            operation=_("WABA webhook subscription"),
+            headers=_bearer_headers(str(account.get_password("token"))),
+        )
+        if response.get("success") is not True:
+            frappe.throw(
+                _("Meta did not confirm the webhook subscription. Validate the connection and try again.")
+            )
+        if not _get_webhook_subscription_status(account):
+            frappe.throw(
+                _(
+                    "Meta accepted the webhook subscription, but the configured "
+                    "app is not yet listed. Run Validate Meta Connection again "
+                    "to check its status."
+                )
+            )
+
+    result["webhook_app_subscribed"] = True
+    result["already_subscribed"] = bool(already_subscribed)
+    return result
 
 
 @frappe.whitelist()
