@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from html import escape
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urlparse
 
 import frappe
@@ -12,6 +12,12 @@ from frappe import _
 
 DEFAULT_TIMEOUT = 30
 MAX_PAGES = 100
+
+
+def _throw_meta_error(message: str) -> NoReturn:
+    """Keep error paths terminal despite frappe.throw's None return annotation."""
+    frappe.throw(message)
+    raise frappe.ValidationError(message)
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -134,7 +140,7 @@ def request_meta_json(
         # Requests exceptions may contain the prepared URL. In particular,
         # debug_token carries the inspected token as a query parameter, so do
         # not include str(exc) in user-facing errors or logs.
-        frappe.throw(
+        _throw_meta_error(
             _("WhatsApp Account {0}: {1} could not reach Meta ({2}).").format(
                 account_name,
                 operation,
@@ -144,7 +150,7 @@ def request_meta_json(
 
     frappe.flags.integration_request = response
     if response.status_code >= 400:
-        frappe.throw(
+        _throw_meta_error(
             _meta_error_message(
                 response,
                 account_name=account_name,
@@ -156,7 +162,7 @@ def request_meta_json(
     try:
         payload = response.json() if response.content else {}
     except (TypeError, ValueError):
-        frappe.throw(
+        _throw_meta_error(
             _("WhatsApp Account {0}: {1} returned invalid JSON.").format(
                 account_name,
                 operation,
@@ -164,7 +170,7 @@ def request_meta_json(
         )
 
     if not isinstance(payload, dict):
-        frappe.throw(
+        _throw_meta_error(
             _("WhatsApp Account {0}: {1} returned an invalid response.").format(
                 account_name,
                 operation,
@@ -201,7 +207,7 @@ def get_paginated_data(
         if not next_url:
             return results
         if not _same_origin(first_url, next_url):
-            frappe.throw(
+            _throw_meta_error(
                 _("WhatsApp Account {0}: Meta returned an unsafe pagination URL.").format(
                     account_name
                 )
@@ -217,7 +223,7 @@ def get_paginated_data(
         )
         data = payload.get("data")
         if not isinstance(data, list):
-            frappe.throw(
+            _throw_meta_error(
                 _("WhatsApp Account {0}: {1} returned an invalid data list.").format(
                     account_name,
                     operation,
@@ -230,11 +236,10 @@ def get_paginated_data(
         next_url = str(raw_next) if raw_next else None
         next_params = None
 
-    frappe.throw(
+    _throw_meta_error(
         _("WhatsApp Account {0}: {1} exceeded {2} pages.").format(
             account_name,
             operation,
             MAX_PAGES,
         )
     )
-    return results

@@ -204,16 +204,18 @@ class TestWhatsAppWebhookSubscription(FrappeTestCase):
 	def setUp(self):
 		super().setUp()
 		self.account = _account(status="Active", token="secret-account-token")
-		self.account.check_permission = Mock()
-		for attribute, target in (
-			("get_doc", f"{_MOD}.frappe.get_doc"),
-			("only_for", f"{_MOD}.frappe.only_for"),
-			("request", "frappe_whatsapp.utils.meta.requests.request"),
-		):
-			patcher = patch(target)
-			setattr(self, attribute, patcher.start())
-			self.addCleanup(patcher.stop)
+		self.check_permission = Mock()
+		self.account.check_permission = self.check_permission
+		self.get_doc = self._start_patch(f"{_MOD}.frappe.get_doc")
+		self.only_for = self._start_patch(f"{_MOD}.frappe.only_for")
+		self.request = self._start_patch("frappe_whatsapp.utils.meta.requests.request")
 		self.get_doc.return_value = self.account
+
+	def _start_patch(self, target: str) -> Mock:
+		patcher = patch(target)
+		mock = cast(Mock, patcher.start())
+		self.addCleanup(patcher.stop)
+		return mock
 
 	def connection_responses(self, subscriptions=None, *, app_id="app-id"):
 		return [
@@ -242,7 +244,7 @@ class TestWhatsAppWebhookSubscription(FrappeTestCase):
 		self.assertFalse(result["webhook_app_subscribed"])
 		self.assertIn("Subscribe to Webhooks", " ".join(result["warnings"]))
 		self.assertTrue(all(call.args[0] == "GET" for call in self.request.call_args_list))
-		self.account.check_permission.assert_called_once_with("read")
+		self.check_permission.assert_called_once_with("read")
 
 	def test_validation_recognizes_only_the_configured_app(self):
 		for app_id, expected in (("app-id", True), ("other-app", False)):
@@ -295,7 +297,7 @@ class TestWhatsAppWebhookSubscription(FrappeTestCase):
 		self.assertFalse(result["already_subscribed"])
 		self.assertNotIn("secret-account-token", str(result))
 		self.only_for.assert_called_once_with("System Manager")
-		self.account.check_permission.assert_called_once_with("write")
+		self.check_permission.assert_called_once_with("write")
 		self.assertEqual(
 			[call.args[0] for call in self.request.call_args_list],
 			["GET", "GET", "GET", "GET", "POST", "GET"],
@@ -423,7 +425,7 @@ class TestWhatsAppWebhookSubscription(FrappeTestCase):
 		self.request.assert_not_called()
 
 	def test_permissions_are_checked_before_contacting_meta(self):
-		self.account.check_permission.side_effect = frappe.PermissionError
+		self.check_permission.side_effect = frappe.PermissionError
 
 		with self.assertRaises(frappe.PermissionError):
 			subscribe_to_webhooks("test-account")
