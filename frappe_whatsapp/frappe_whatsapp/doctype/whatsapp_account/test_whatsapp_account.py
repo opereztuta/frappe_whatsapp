@@ -325,11 +325,61 @@ class TestWhatsAppWebhookSubscription(FrappeTestCase):
 				self.request.reset_mock()
 				self.request.side_effect = self.connection_responses(app_id=app_id)
 
-				with self.assertRaisesRegex(frappe.ValidationError, "does not belong to.*Meta App ID"):
+				with self.assertRaisesRegex(frappe.ValidationError, "Meta app credentials") as raised:
 					subscribe_to_webhooks("test-account")
+
+				message = str(raised.exception)
+				if app_id:
+					self.assertIn("Saved App ID: app-id", message)
+					self.assertIn("The access token belongs to App ID: other-app", message)
+					self.assertIn("Keep the current access token", message)
+					self.assertIn("Keep the saved App ID and App Secret", message)
+				else:
+					self.assertIn("Meta did not return the token's App ID", message)
+				self.assertNotIn("secret-account-token", message)
+				self.assertNotIn("app-secret", message)
 
 				self.assertEqual(self.request.call_count, 3)
 				self.assertTrue(all(call.args[0] == "GET" for call in self.request.call_args_list))
+
+	def test_meta_app_mismatch_error_is_actionable_before_subscribing(self):
+		responses = self.connection_responses()[:2] + [
+			_meta_response({"error": {
+				"message": "(#100) The App_id in the input_token did not match the Viewing App",
+				"code": 100,
+			}}, 400),
+		]
+		self.request.side_effect = responses
+
+		with self.assertRaises(frappe.ValidationError) as raised:
+			subscribe_to_webhooks("test-account")
+
+		message = str(raised.exception)
+		self.assertIn("Meta app credentials do not match", message)
+		self.assertIn("Saved App ID: app-id", message)
+		self.assertIn("set App Secret to that same app's secret", message)
+		self.assertIn("replace the access token", message)
+		self.assertIn("Meta error code: 100", message)
+		self.assertNotIn("Viewing App", message)
+		self.assertNotIn("secret-account-token", message)
+		self.assertNotIn("app-secret", message)
+		self.assertEqual(self.request.call_count, 3)
+		self.assertTrue(all(call.args[0] == "GET" for call in self.request.call_args_list))
+
+	def test_ads_token_app_mismatch_includes_configured_app_and_fix(self):
+		self.request.return_value = _meta_response({"error": {
+			"message": "(#100) The App_id in the input_token did not match the Viewing App",
+			"code": 100,
+		}}, 400)
+
+		with self.assertRaises(frappe.ValidationError) as raised:
+			validate_campaign_tracking_connection(self.account)
+
+		message = str(raised.exception)
+		self.assertIn("Saved App ID: app-id", message)
+		self.assertIn("Meta app credentials do not match", message)
+		self.assertIn("replace the access token", message)
+		self.assertNotIn("ads-token", message)
 
 	def test_phone_in_another_waba_is_rejected_before_subscribing(self):
 		responses = self.connection_responses()

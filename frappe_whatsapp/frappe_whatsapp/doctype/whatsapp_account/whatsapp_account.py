@@ -8,7 +8,11 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from frappe_whatsapp.utils.meta import get_paginated_data, request_meta_json
+from frappe_whatsapp.utils.meta import (
+    get_paginated_data,
+    meta_app_mismatch_message,
+    request_meta_json,
+)
 
 REQUIRED_WHATSAPP_SCOPES = {
     "whatsapp_business_management",
@@ -158,6 +162,7 @@ def validate_account_connection(account: WhatsAppAccount) -> dict[str, Any]:
         operation=_("access-token inspection"),
         headers=_bearer_headers(f"{app_id}|{app_secret}"),
         params={"input_token": str(token)},
+        app_id=app_id,
     )
     debug_data = debug_payload.get("data")
     if not isinstance(debug_data, dict) or not debug_data.get("is_valid"):
@@ -168,12 +173,22 @@ def validate_account_connection(account: WhatsAppAccount) -> dict[str, Any]:
         )
     assert isinstance(debug_data, dict)
 
-    if str(debug_data.get("app_id") or "") != app_id:
+    token_app_id = str(debug_data.get("app_id") or "")
+    if not token_app_id:
         frappe.throw(
             _(
-                "WhatsApp Account {0}: the access token does not belong to "
-                "the configured Meta App ID."
+                "WhatsApp Account {0}: Meta app credentials could not be verified "
+                "because Meta did not return the token's App ID. Check the "
+                "access token in Meta's Access Token Debugger, verify the "
+                "account's App ID and App Secret, then save and validate again."
             ).format(account_name)
+        )
+    if token_app_id != app_id:
+        frappe.throw(
+            meta_app_mismatch_message(
+                account_name=account_name, app_id=app_id, token_app_id=token_app_id
+            ),
+            title=_("Meta App Credentials Do Not Match"),
         )
 
     token_type = str(debug_data.get("type") or "UNKNOWN").upper()
@@ -264,6 +279,7 @@ def validate_campaign_tracking_connection(
         operation=_("Ads access-token inspection"),
         headers=_bearer_headers(f"{app_id}|{app_secret}"),
         params={"input_token": str(token)},
+        app_id=app_id,
     )
     debug_data = debug_payload.get("data")
     if not isinstance(debug_data, dict) or not debug_data.get("is_valid"):
@@ -277,9 +293,10 @@ def validate_campaign_tracking_connection(
     token_app_id = str(debug_data.get("app_id") or "")
     if token_app_id and token_app_id != app_id:
         frappe.throw(
-            _(
-                "WhatsApp Account {0}: the Ads token belongs to a different Meta app."
-            ).format(account_name)
+            meta_app_mismatch_message(
+                account_name=account_name, app_id=app_id, token_app_id=token_app_id
+            ),
+            title=_("Meta App Credentials Do Not Match"),
         )
 
     scopes = {

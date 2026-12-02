@@ -90,6 +90,18 @@ be forwarded to a CRM, assign the account's **WhatsApp Client App**.
 
 See Meta's [WABA subscription documentation](https://www.postman.com/meta/whatsapp-business-platform/request/26gui66/subscribe-to-a-waba).
 
+If validation reports **Meta app credentials do not match**, the access token
+was issued for a different app than the saved **App ID**. All three credentials
+must come from the same Meta app. Choose one fix:
+
+- Keep the token: check its App ID in Meta's Access Token Debugger, then set both
+  **App ID** and **App Secret** to that app's values.
+- Keep the saved App ID and App Secret: generate a replacement token for that
+  app with the required permissions and access to the business assets.
+
+Save the account and validate again. Changing only the App ID can leave the
+App Secret mismatched. See Meta's [token inspection documentation](https://developers.facebook.com/docs/graph-api/reference/debug_token/).
+
 ### 4. Create Templates
 Create WhatsApp templates that are approved by Meta:
 

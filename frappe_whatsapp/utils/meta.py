@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from html import escape
 from typing import Any
 from urllib.parse import urlparse
 
 import frappe
 import requests
 from frappe import _
-
 
 DEFAULT_TIMEOUT = 30
 MAX_PAGES = 100
@@ -26,13 +26,57 @@ def _response_error(response: requests.Response) -> dict[str, Any]:
     return _as_dict(_as_dict(payload).get("error"))
 
 
+def meta_app_mismatch_message(
+    *,
+    account_name: str,
+    app_id: str | None = None,
+    token_app_id: str | None = None,
+) -> str:
+    """Explain how to align credentials without including any secret values."""
+    details = [
+        _("WhatsApp Account {0}: Meta app credentials do not match.").format(
+            escape(account_name)
+        ),
+        _("The access token, App ID and App Secret must all belong to the same Meta app."),
+    ]
+    if app_id:
+        details.append(_("Saved App ID: {0}.").format(escape(app_id)))
+    if token_app_id:
+        details.append(_("The access token belongs to App ID: {0}.").format(escape(token_app_id)))
+    details.extend([
+        _("Choose one of these fixes:"),
+        "<ul><li>" + _(
+            "Keep the current access token: set App ID to the app that issued "
+            "the token and set App Secret to that same app's secret. "
+            "You can find the token's App ID in the "
+            '<a href="https://developers.facebook.com/tools/debug/accesstoken/" '
+            'target="_blank" rel="noopener noreferrer">Meta Access Token Debugger</a>.'
+        ) + "</li><li>" + _(
+            "Keep the saved App ID and App Secret: replace the access token "
+            "with one generated for that app, with the required permissions "
+            "and business asset access."
+        ) + "</li></ul>",
+        _("Save the account, then run validation again."),
+    ])
+    return "<br><br>".join(details)
+
+
 def _meta_error_message(
     response: requests.Response,
     *,
     account_name: str,
     operation: str,
+    app_id: str | None = None,
 ) -> str:
     error = _response_error(response)
+    normalized_message = " ".join(str(error.get("message") or "").casefold().split())
+    if str(error.get("code")) == "100" and (
+        "app_id in the input_token did not match the viewing app" in normalized_message
+    ):
+        return meta_app_mismatch_message(
+            account_name=account_name, app_id=app_id
+        ) + "<br><br>" + _("Meta error code: 100.")
+
     details = []
     meta_message = error.get("message")
     user_message = error.get("error_user_msg")
@@ -74,6 +118,7 @@ def request_meta_json(
     params: dict[str, Any] | None = None,
     json_body: dict[str, Any] | None = None,
     timeout: int = DEFAULT_TIMEOUT,
+    app_id: str | None = None,
 ) -> dict[str, Any]:
     """Make a Graph API request without leaking credentials on failure."""
     try:
@@ -104,6 +149,7 @@ def request_meta_json(
                 response,
                 account_name=account_name,
                 operation=operation,
+                app_id=app_id,
             )
         )
 
